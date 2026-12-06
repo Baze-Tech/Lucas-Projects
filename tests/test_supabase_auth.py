@@ -200,7 +200,7 @@ def test_login_painel_e_revogacao_sem_fallback(monkeypatch, api, role):
     ds.atividades["especialista_id"] = ds.atividades.especialista_id.map(ids)
 
     class Source:
-        def load(self):
+        def load(self, progresso=None):
             return ds
 
     monkeypatch.setattr("atem.datasource.criar_fonte", lambda get: Source())

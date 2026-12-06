@@ -30,8 +30,8 @@ def url_api_redcap(url: str) -> str:
 
 class DataSource(ABC):
     @abstractmethod
-    def load(self) -> Dataset:
-        """Carrega os dados atuais da fonte."""
+    def load(self, progresso: Callable[[str], None] | None = None) -> Dataset:
+        """Carrega os dados atuais da fonte; `progresso`, se dado, recebe avisos de cada etapa."""
 
 
 class ExcelSource(DataSource):
@@ -39,7 +39,7 @@ class ExcelSource(DataSource):
         self.path = Path(path)
         self.curso_paths = list(curso_paths) if curso_paths is not None else sorted(self.path.parent.glob("curso_*.xlsx"))
 
-    def load(self) -> Dataset:
+    def load(self, progresso: Callable[[str], None] | None = None) -> Dataset:
         if not self.path.exists():
             raise FileNotFoundError(f"Arquivo Excel não encontrado: {self.path}")
         ds = parse_workbook(self.path)
@@ -167,10 +167,12 @@ class RedcapSource(DataSource):
         resp.raise_for_status()
         return resp.json()
 
-    def load(self) -> Dataset:
+    def load(self, progresso: Callable[[str], None] | None = None) -> Dataset:
         agora = time.monotonic()
         if self._cache and agora - self._cache[0] < self.ttl:
             return self._cache[1]
+        if progresso:
+            progresso("Consultando o REDCap")
         ds = records_to_dataset(self._export(), self.campos)
         self._cache = (agora, ds)
         return ds
@@ -242,7 +244,9 @@ class RedcapFilesSource(DataSource):
         path.write_bytes(response.content)
         return path
 
-    def load(self) -> Dataset:
+    def load(self, progresso: Callable[[str], None] | None = None) -> Dataset:
+        aviso = progresso or (lambda _: None)
+        aviso("Consultando o REDCap")
         metadata = self._json("metadata")
         if not metadata or not metadata[0].get("field_name"):
             raise RuntimeError("O projeto REDCap não possui um identificador de registro válido.")
@@ -270,6 +274,7 @@ class RedcapFilesSource(DataSource):
         # Cada acompanhamento é uma fotografia completa, não um lote a somar.
         with TemporaryDirectory(prefix="atem_redcap_") as tmp:
             root = Path(tmp)
+            aviso(f"Baixando planilha de atendimentos (registro {attendance[-1][record_field]})")
             path = self._download(attendance[-1], record_field, self.attendance_field, root / "atendimentos")
             ds = parse_workbook(path)
             if ds.especialistas.empty:
@@ -277,11 +282,13 @@ class RedcapFilesSource(DataSource):
             # Mantém o arquivo mais recente de cada curso, inclusive em uploads repetidos.
             parts = []
             for i, (course, (field, row)) in enumerate(latest_courses.items()):
+                aviso(f"Baixando planilha do curso ({course})")
                 path = self._download(row, record_field, field, root / f"curso_{i}")
                 lines = ler_planilha_curso(path, curso=course)
                 if lines.empty:
                     raise RuntimeError(f"A planilha em {field} não contém dados de monitoramento reconhecidos.")
                 parts.append(lines)
+            aviso("Montando os dados")
             ds.curso_alunos, ds.curso_atividades, ds.curso_evolucao = montar_curso(
                 pd.concat(parts, ignore_index=True), ds.especialistas)
             return ds

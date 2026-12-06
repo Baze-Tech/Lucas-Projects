@@ -79,6 +79,17 @@ def test_download_todas_abas_curso_e_autorizacao(uploads):
     assert calls[-1]["action"] == "export"
 
 
+def test_aviso_de_progresso_em_cada_etapa(uploads):
+    src, _ = source(uploads, [
+        {"record_id": str(i), "atendimento_especialistas": "a.xlsx",
+         "curso_especialistas": "curso_onco.xlsx"} for i in [1, 7]
+    ])
+    avisos = []
+    src.load(avisos.append)
+    assert avisos == ["Consultando o REDCap", "Baixando planilha de atendimentos (registro 7)",
+                      "Baixando planilha do curso (Oncologia)", "Montando os dados"]
+
+
 def test_ultimo_id_numerico_sem_duplicar_historico(uploads):
     src, calls = source(uploads, [
         {"record_id": str(i), "atendimento_especialistas": "a.xlsx",

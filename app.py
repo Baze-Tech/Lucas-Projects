@@ -1,11 +1,13 @@
 """Painel Projeto Mais Especialistas (ATEM/PROADI-SUS, HAOC) — Streamlit."""
 from __future__ import annotations
 
+import base64
 import copy
 import html
 import math
 import os
 import threading
+from pathlib import Path
 
 import pandas as pd
 import plotly.express as px
@@ -19,7 +21,8 @@ from atem.auth import autenticar, carregar_usuarios, dados_visiveis
 from atem.datasource import criar_fonte
 from atem.supabase_auth import AuthError, SessionExpired, criar_auth
 
-st.set_page_config(page_title="Mais Especialistas", page_icon="🩺", layout="wide")
+ASSETS = Path(__file__).parent / "atem" / "assets"
+st.set_page_config(page_title="Mais Especialistas", page_icon=str(ASSETS / "icone.svg"), layout="wide")
 
 
 def cfg(chave: str, padrao: str | None = None) -> str | None:
@@ -63,13 +66,21 @@ def _auth():
 
 
 # -------------------------------------------------------------------- login
+@st.cache_resource
+def _imagem(nome: str) -> str:
+    """Arquivo de atem/assets como data URI, para usar dentro do HTML do login."""
+    caminho = ASSETS / nome
+    tipo = "svg+xml" if caminho.suffix == ".svg" else "png"
+    return f"data:image/{tipo};base64,{base64.b64encode(caminho.read_bytes()).decode()}"
+
+
 CSS_LOGIN = """<style>
 [data-testid="stSidebar"], [data-testid="stHeader"] {display: none;}
 .stApp {background: #F4F7FA;}
-.block-container {max-width: 420px; padding-top: 10vh;}
+.block-container {max-width: 440px; padding: 10vh 1rem 2rem;}
 .marca {text-align: center; margin-bottom: 20px;}
-.marca .logo {width: 52px; height: 52px; border-radius: 14px; margin: 0 auto 14px; display: flex;
-  align-items: center; justify-content: center; font-size: 1.6rem; background: #14A3B3;}
+.marca .logo {width: 60px; height: 60px; margin: 0 auto 14px; display: block;
+  filter: drop-shadow(0 6px 14px rgba(11,95,115,.25));}
 .marca h1 {font-size: 1.7rem; margin: 0; padding: 0; font-weight: 700; color: #0F2A3D; letter-spacing: -.01em;}
 .marca p {color: #64748B; margin: 6px 0 0; font-size: .88rem;}
 [data-testid="stForm"] {background: #FFFFFF; border: 1px solid #E3E8EF; border-radius: 16px;
@@ -82,14 +93,26 @@ CSS_LOGIN = """<style>
 [data-testid="stExpander"] summary svg {display: none;}
 [data-testid="stExpander"] [data-testid="stForm"] {box-shadow: none; padding: 16px;}
 .rodape-login, [data-testid="stCaptionContainer"] {text-align: center; color: #94A3B8; font-size: .78rem;}
+.parceiros {display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 18px; margin-top: 18px;
+  padding: 12px 16px; background: #FFFFFF; border: 1px solid #E3E8EF; border-radius: 14px;}
+.parceiros img {height: 32px; width: auto;}
+.parceiros img.ate {border-radius: 6px;}
 </style>"""
 
 
 def tela_login(tela, supabase: bool = False) -> None:
     with tela.container():
         st.markdown("\n".join(l for l in CSS_LOGIN.splitlines() if l.strip()), unsafe_allow_html=True)
-        st.markdown('<div class="marca"><div class="logo">🩺</div><h1>Mais Especialistas</h1>'
-                    '<p>ATEM / PROADI-SUS · HAOC</p></div>', unsafe_allow_html=True)
+        st.markdown(f'<div class="marca"><img class="logo" src="{_imagem("icone.svg")}" alt="">'
+                    '<h1>Mais Especialistas</h1><p>ATEM / PROADI-SUS · HAOC</p></div>', unsafe_allow_html=True)
+        corpo = st.container()
+        st.markdown(
+            '<div class="parceiros">'
+            f'<img src="{_imagem("logos/haoc.png")}" alt="Hospital Alemão Oswaldo Cruz">'
+            f'<img src="{_imagem("logos/proadi_sus.png")}" alt="PROADI-SUS">'
+            f'<img class="ate" src="{_imagem("logos/agora_tem_especialistas.png")}" alt="Agora Tem Especialistas">'
+            '</div>', unsafe_allow_html=True)
+    with corpo:  # o formulário fica acima das logos, que aparecem em qualquer caso
         if "aviso_logout" in st.session_state:
             st.warning(st.session_state.pop("aviso_logout"))
         if supabase:

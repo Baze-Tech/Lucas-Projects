@@ -154,6 +154,12 @@ def test_factory_e_https():
         RedcapFilesSource("http://redcap.example.org/api/", "test-only")
 
 
+@pytest.mark.parametrize("url", ["https://redcap.example.org/redcap_v15.9.2/API/",
+                                 "https://redcap.example.org/redcap_v17.3.32/api"])
+def test_url_com_versao_vira_api_fixa(url):
+    assert RedcapFilesSource(url, "test-only").url == "https://redcap.example.org/api/"
+
+
 @pytest.mark.parametrize("missing", [False, True])
 def test_campos_separados_todas_abas_e_isolamento(uploads, missing):
     fields = {"curso_especialistas_onco": "Oncologia",

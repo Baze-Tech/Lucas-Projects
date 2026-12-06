@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 from email.message import Message
 from abc import ABC, abstractmethod
@@ -19,6 +20,12 @@ from .models import (
     STATUS_DESISTENTE, Dataset,
 )
 from .parser import mes_numero, norm, parse_data, parse_numero, parse_workbook, slug, _tipo, NOMES_MESES
+
+
+def url_api_redcap(url: str) -> str:
+    """O REDCap recusa a API na pasta da versão (ex.: /redcap_v15.9.2/API/), que muda a cada
+    atualização do servidor; troca pelo endereço fixo /api/."""
+    return re.sub(r"/redcap_v[\d.]+/api/?$", "/api/", url.strip(), flags=re.IGNORECASE)
 
 
 class DataSource(ABC):
@@ -138,7 +145,7 @@ class RedcapSource(DataSource):
     def __init__(self, url: str | None = None, token: str | None = None, ttl: int = 60,
                  campos: dict[str, str] | None = None,
                  post: Callable[..., Any] | None = None):
-        self.url = url or os.environ.get("REDCAP_URL", "")
+        self.url = url_api_redcap(url or os.environ.get("REDCAP_URL", ""))
         self.token = token or os.environ.get("REDCAP_TOKEN", "")
         if not self.url or not self.token:
             raise RuntimeError("Defina REDCAP_URL e REDCAP_TOKEN (variáveis de ambiente ou secrets).")
@@ -177,6 +184,7 @@ class RedcapFilesSource(DataSource):
                  course_field: str = "curso_especialistas",
                  post: Callable[..., Any] | None = None,
                  course_fields: dict[str, str] | None = None):
+        url = url_api_redcap(url)
         parsed = urlparse(url)
         if parsed.scheme != "https" or not parsed.netloc or parsed.username or parsed.password:
             raise ValueError("REDCAP_URL deve ser uma URL HTTPS válida, sem credenciais.")

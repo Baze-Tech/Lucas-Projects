@@ -1,9 +1,13 @@
 """Painel Projeto Mais Especialistas (ATEM/PROADI-SUS, HAOC) — Streamlit."""
 from __future__ import annotations
 
+import base64
+import copy
 import html
 import math
 import os
+import threading
+from pathlib import Path
 
 import pandas as pd
 import plotly.express as px
@@ -17,7 +21,8 @@ from atem.auth import autenticar, carregar_usuarios, dados_visiveis
 from atem.datasource import criar_fonte
 from atem.supabase_auth import AuthError, SessionExpired, criar_auth
 
-st.set_page_config(page_title="Mais Especialistas", page_icon="🩺", layout="wide")
+ASSETS = Path(__file__).parent / "atem" / "assets"
+st.set_page_config(page_title="Mais Especialistas", page_icon=str(ASSETS / "icone.svg"), layout="wide")
 
 
 def cfg(chave: str, padrao: str | None = None) -> str | None:
@@ -34,10 +39,19 @@ def _fonte():
     return criar_fonte(cfg)
 
 
-@st.cache_data(ttl=60, show_spinner="Carregando dados...")
-def carregar_dados():
-    """Dados da fonte (Excel/REDCap) + hora da consulta; o cache curto mantém o painel quase em tempo real."""
-    return _fonte().load(), pd.Timestamp.now()
+@st.cache_resource
+def _cache_dados() -> dict:
+    return {"trava": threading.Lock()}
+
+
+def carregar_dados(progresso=None):
+    """Dados da fonte (Excel/REDCap) + hora da consulta; o cache curto (60 s) mantém o painel quase em
+    tempo real. Não usa st.cache_data porque ele repetiria na tela os avisos de progresso a cada acesso."""
+    cache = _cache_dados()
+    with cache["trava"]:
+        if "ds" not in cache or pd.Timestamp.now() - cache["hora"] >= pd.Timedelta(seconds=60):
+            cache["ds"], cache["hora"] = _fonte().load(progresso), pd.Timestamp.now()
+        return copy.deepcopy(cache["ds"]), cache["hora"]
 
 
 @st.cache_data(ttl=30)
@@ -52,57 +66,77 @@ def _auth():
 
 
 # -------------------------------------------------------------------- login
+@st.cache_resource
+def _imagem(nome: str) -> str:
+    """Arquivo de atem/assets como data URI, para usar dentro do HTML do login."""
+    caminho = ASSETS / nome
+    tipo = "svg+xml" if caminho.suffix == ".svg" else "png"
+    return f"data:image/{tipo};base64,{base64.b64encode(caminho.read_bytes()).decode()}"
+
+
 CSS_LOGIN = """<style>
 [data-testid="stSidebar"], [data-testid="stHeader"] {display: none;}
-.stApp {background: radial-gradient(1100px 600px at 15% -10%, rgba(20,163,179,.35), transparent 60%),
-  radial-gradient(900px 500px at 100% 0%, rgba(31,58,95,.55), transparent 60%), #0B1220;}
-.block-container {max-width: 460px; padding-top: 7vh;}
-.marca {text-align: center; margin-bottom: 22px;}
-.marca .logo {width: 72px; height: 72px; border-radius: 22px; margin: 0 auto 16px; display: flex;
-  align-items: center; justify-content: center; font-size: 2.1rem;
-  background: linear-gradient(135deg, #14A3B3, #1F3A5F); box-shadow: 0 10px 30px rgba(20,163,179,.4);}
-.marca h1 {font-size: 2.1rem; margin: 0; padding: 0; font-weight: 800; letter-spacing: -.02em;
-  background: linear-gradient(90deg, #7FE3EE, #14A3B3 60%, #9B8CE0); -webkit-background-clip: text;
-  background-clip: text; -webkit-text-fill-color: transparent;}
-.marca p {color: #9FB3C8; margin: 8px 0 0; font-size: .9rem;}
-[data-testid="stForm"] {background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.12);
-  border-radius: 20px; padding: 26px 24px; backdrop-filter: blur(8px);}
-.stApp label, .stApp p {color: #E6EDF5;}
-[data-baseweb="input"], [data-baseweb="base-input"] {background-color: rgba(255,255,255,.07) !important;
-  border-radius: 10px !important; border: 1px solid rgba(255,255,255,.18) !important;}
-[data-baseweb="input"] input {color: #fff !important; -webkit-text-fill-color: #fff;}
-.rodape-login {text-align: center; color: #6F829A; font-size: .78rem; margin-top: 18px;}
+.stApp {background: #F4F7FA;}
+.block-container {max-width: 440px; padding: 10vh 1rem 2rem;}
+.marca {text-align: center; margin-bottom: 20px;}
+.marca .logo {width: 60px; height: 60px; margin: 0 auto 14px; display: block;
+  filter: drop-shadow(0 6px 14px rgba(11,95,115,.25));}
+.marca h1 {font-size: 1.7rem; margin: 0; padding: 0; font-weight: 700; color: #0F2A3D; letter-spacing: -.01em;}
+.marca p {color: #64748B; margin: 6px 0 0; font-size: .88rem;}
+[data-testid="stForm"] {background: #FFFFFF; border: 1px solid #E3E8EF; border-radius: 16px;
+  padding: 24px; box-shadow: 0 8px 24px rgba(15,42,61,.06);}
+.stApp label p {color: #334155; font-weight: 500;}
+[data-baseweb="input"], [data-baseweb="base-input"] {background-color: #FFFFFF !important;
+  border-radius: 10px !important;}
+[data-testid="stExpander"] details {border: 0; background: transparent;}
+[data-testid="stExpander"] summary {justify-content: center; color: #0E7C89;}
+[data-testid="stExpander"] summary svg {display: none;}
+[data-testid="stExpander"] [data-testid="stForm"] {box-shadow: none; padding: 16px;}
+.rodape-login, [data-testid="stCaptionContainer"] {text-align: center; color: #94A3B8; font-size: .78rem;}
+.parceiros {display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 18px; margin-top: 18px;
+  padding: 12px 16px; background: #FFFFFF; border: 1px solid #E3E8EF; border-radius: 14px;}
+.parceiros img {height: 32px; width: auto;}
+.parceiros img.ate {border-radius: 6px;}
 </style>"""
 
 
-def tela_login(supabase: bool = False) -> None:
-    st.markdown("\n".join(l for l in CSS_LOGIN.splitlines() if l.strip()), unsafe_allow_html=True)
-    st.markdown('<div class="marca"><div class="logo">🩺</div><h1>Mais Especialistas</h1>'
-                '<p>Projeto Mais Especialistas · ATEM / PROADI-SUS · HAOC</p></div>', unsafe_allow_html=True)
-    if "aviso_logout" in st.session_state:
-        st.warning(st.session_state.pop("aviso_logout"))
-    if supabase:
-        tela_login_supabase()
-        return
-    try:
-        usuarios = _usuarios()
-    except ValueError:
-        st.error("A configuração de contas está inválida. Peça à administração para revisar ATEM_USERS_JSON.")
-        return
-    if not usuarios:
-        st.error("Nenhum usuário cadastrado. Rode `python scripts/gerar_usuarios.py` (veja o README).")
-        return
-    with st.form("login"):
-        email = st.text_input("E-mail", placeholder="seu@email.com")
-        senha = st.text_input("Senha", type="password", placeholder="••••••••")
-        if st.form_submit_button("Entrar", type="primary", use_container_width=True):
-            u = autenticar(usuarios, email, senha)
-            if u:
-                st.session_state["usuario"] = u
-                st.rerun()
-            st.error("E-mail ou senha inválidos.")
-    st.markdown('<div class="rodape-login">Acesso restrito a especialistas e supervisores do projeto.</div>',
-                unsafe_allow_html=True)
+def tela_login(tela, supabase: bool = False) -> None:
+    with tela.container():
+        st.markdown("\n".join(l for l in CSS_LOGIN.splitlines() if l.strip()), unsafe_allow_html=True)
+        st.markdown(f'<div class="marca"><img class="logo" src="{_imagem("icone.svg")}" alt="">'
+                    '<h1>Mais Especialistas</h1><p>ATEM / PROADI-SUS · HAOC</p></div>', unsafe_allow_html=True)
+        corpo = st.container()
+        st.markdown(
+            '<div class="parceiros">'
+            f'<img src="{_imagem("logos/haoc.png")}" alt="Hospital Alemão Oswaldo Cruz">'
+            f'<img src="{_imagem("logos/proadi_sus.png")}" alt="PROADI-SUS">'
+            f'<img class="ate" src="{_imagem("logos/agora_tem_especialistas.png")}" alt="Agora Tem Especialistas">'
+            '</div>', unsafe_allow_html=True)
+    with corpo:  # o formulário fica acima das logos, que aparecem em qualquer caso
+        if "aviso_logout" in st.session_state:
+            st.warning(st.session_state.pop("aviso_logout"))
+        if supabase:
+            tela_login_supabase()
+            return
+        try:
+            usuarios = _usuarios()
+        except ValueError:
+            st.error("A configuração de contas está inválida. Peça à administração para revisar ATEM_USERS_JSON.")
+            return
+        if not usuarios:
+            st.error("Nenhum usuário cadastrado. Rode `python scripts/gerar_usuarios.py` (veja o README).")
+            return
+        with st.form("login"):
+            email = st.text_input("E-mail", placeholder="seu@email.com")
+            senha = st.text_input("Senha", type="password", placeholder="••••••••")
+            if st.form_submit_button("Entrar", type="primary", use_container_width=True):
+                u = autenticar(usuarios, email, senha)
+                if u:
+                    st.session_state["usuario"] = u
+                    st.rerun()
+                st.error("E-mail ou senha inválidos.")
+        st.markdown('<div class="rodape-login">Acesso restrito a especialistas e supervisores do projeto.</div>',
+                    unsafe_allow_html=True)
 
 
 def tela_login_supabase() -> None:
@@ -113,7 +147,7 @@ def tela_login_supabase() -> None:
         return
     with st.form("login_supabase", clear_on_submit=True):
         email = st.text_input("E-mail", placeholder="seu@email.com")
-        password = st.text_input("Senha", type="password")
+        password = st.text_input("Senha", type="password", placeholder="••••••••")
         if st.form_submit_button("Entrar", type="primary", use_container_width=True):
             try:
                 session = auth.sign_in(email, password)
@@ -196,6 +230,7 @@ PALETA = ["#14A3B3", "#F4A259", "#7BC9A6", "#E0626B", "#9B8CE0"]
 CSS = """
 <style>
 .block-container {padding-top: 2rem;}
+[data-testid="stExpander"]:has([data-testid="stExpanderIconSpinner"]) {margin-top: 2.5rem;}
 .banner {background: linear-gradient(120deg, #0E7C86 0%, #1F3A5F 100%); color: #fff;
   border-radius: 16px; padding: 22px 28px; margin-bottom: 18px;}
 .banner h1 {font-size: 1.7rem; margin: 0 0 6px 0; padding: 0; color: #fff;}
@@ -265,47 +300,54 @@ CSS = """
 
 TEMAS = {
     "escuro": {"bg": "#0E1117", "side": "#161B22", "fg": "#FAFAFA", "plotly": "plotly_dark",
-               "tag_bg": "rgba(20,163,179,.22)", "tag_fg": "#BFEFF4"},
+               "tag_bg": "rgba(20,163,179,.22)", "tag_fg": "#BFEFF4", "campo": "#1A1F29",
+               "apagado": "#9CA3AF", "grade": "#262D3A", "realce": "rgba(20,163,179,.28)", "trilho": "#4B5563"},
     "claro": {"bg": "#FFFFFF", "side": "#F3F5F8", "fg": "#1B1F24", "plotly": "plotly_white",
-              "tag_bg": "#E0F4F6", "tag_fg": "#0E6F78"},
+              "tag_bg": "#E0F4F6", "tag_fg": "#0E6F78", "campo": "#FFFFFF",
+              "apagado": "#6B7280", "grade": "#F1F5F9", "realce": "#E6F4F6", "trilho": "#CBD5E1"},
 }
 
 
 def tema() -> dict:
-    return TEMAS["escuro" if st.session_state.get("escuro", True) else "claro"]
+    return TEMAS["escuro" if st.session_state.get("escuro", False) else "claro"]
 
 
 def css_tema() -> str:
     t = tema()
-    claro_extra = "" if st.session_state.get("escuro", True) else """
+    # Campos, listas e calendário seguem as cores do tema (o tema base do Streamlit é o claro).
+    campos = f"""
 [data-baseweb="input"], [data-baseweb="input"] > div, [data-baseweb="base-input"], [data-baseweb="select"] > div,
 [data-baseweb="select"] > div > div, [data-baseweb="textarea"], [data-testid="stNumberInput"] button,
-[data-testid="stDateInput"] > div > div {background-color: #FFFFFF !important; color: #1B1F24 !important;}
-[data-testid="stNumberInput"] button svg, [data-testid="stDateInput"] svg {fill: #1B1F24 !important;}
-[data-baseweb="input"] input::placeholder {color: #6B7280 !important; -webkit-text-fill-color: #6B7280;}
+[data-testid="stDateInput"] > div > div {{background-color: {t['campo']} !important; color: {t['fg']} !important;}}
+[data-testid="stNumberInput"] button svg, [data-testid="stDateInput"] svg {{fill: {t['fg']} !important;}}
+[data-baseweb="input"] input::placeholder {{color: {t['apagado']} !important; -webkit-text-fill-color: {t['apagado']};}}
 [data-testid="stMultiSelect"] [role="group"], [data-testid="stSelectbox"] [role="group"], [data-testid="stNumberInput"] [role="group"],
-[data-testid="stSelectbox"] [data-rac], [data-testid="stNumberInput"] input {background-color: #FFFFFF !important; border: 1px solid rgba(128,128,128,.45) !important;}
+[data-testid="stSelectbox"] [data-rac], [data-testid="stNumberInput"] input {{background-color: {t['campo']} !important; border: 1px solid rgba(128,128,128,.45) !important;}}
 [data-testid="stMultiSelect"] input, [data-testid="stSelectbox"] input, [data-testid="stSelectbox"] [data-rac],
-[data-testid="stMultiSelect"] [role="group"] *:not([data-baseweb="tag"]) {color: #1B1F24 !important; -webkit-text-fill-color: #1B1F24;}
-[data-testid="stMultiSelect"] button, [data-testid="stSelectbox"] button, [data-testid="stNumberInput"] button {background-color: #FFFFFF !important; color: #1B1F24 !important;}
-[data-testid="stMultiSelect"] button svg, [data-testid="stSelectbox"] button svg, [data-testid="stNumberInput"] button svg {fill: #1B1F24 !important; color: #1B1F24 !important;}
-[data-testid="stDateInputCalendar"] {background-color: #FFFFFF !important; border: 1px solid rgba(128,128,128,.35); border-radius: 8px;}
-[data-testid="stDateInputCalendar"] *:not([aria-selected="true"]) {color: #1B1F24 !important; -webkit-text-fill-color: #1B1F24;}
-[data-testid="stDateInputCalendar"] [role="gridcell"], [data-testid="stDateInputCalendar"] [role="gridcell"] * {background-color: #F1F5F9 !important;}
-[data-testid="stDateInputCalendar"] [aria-selected="true"], [data-testid="stDateInputCalendar"] [aria-selected="true"] * {background-color: #14A3B3 !important; color: #FFFFFF !important;}
-[data-testid="stDateInputCalendar"] svg {fill: #1B1F24 !important;}
-[data-testid$="Dropdown"], [data-testid$="Dropdown"] [role="listbox"] {background-color: #FFFFFF !important; border: 1px solid rgba(128,128,128,.35); border-radius: 8px;}
-[data-testid$="Dropdown"] *, [role="listbox"] * {color: #1B1F24 !important; -webkit-text-fill-color: #1B1F24;}
-[role="option"]:hover, [role="option"][data-focused="true"], [role="option"][aria-selected="true"] {background-color: #E6F4F6 !important;}
-[data-testid="stCheckbox"] label:has(input[role="switch"]:not(:checked)) > div:first-of-type {background-color: #CBD5E1 !important;}
+[data-testid="stMultiSelect"] [role="group"] *:not([data-baseweb="tag"]) {{color: {t['fg']} !important; -webkit-text-fill-color: {t['fg']};}}
+[data-testid="stMultiSelect"] button, [data-testid="stSelectbox"] button, [data-testid="stNumberInput"] button {{background-color: {t['campo']} !important; color: {t['fg']} !important;}}
+[data-testid="stMultiSelect"] button svg, [data-testid="stSelectbox"] button svg, [data-testid="stNumberInput"] button svg {{fill: {t['fg']} !important; color: {t['fg']} !important;}}
+[data-testid="stDateInputCalendar"] {{background-color: {t['campo']} !important; border: 1px solid rgba(128,128,128,.35); border-radius: 8px;}}
+[data-testid="stDateInputCalendar"] *:not([aria-selected="true"]) {{color: {t['fg']} !important; -webkit-text-fill-color: {t['fg']};}}
+[data-testid="stDateInputCalendar"] [role="gridcell"], [data-testid="stDateInputCalendar"] [role="gridcell"] * {{background-color: {t['grade']} !important;}}
+[data-testid="stDateInputCalendar"] [aria-selected="true"], [data-testid="stDateInputCalendar"] [aria-selected="true"] * {{background-color: #14A3B3 !important; color: #FFFFFF !important;}}
+[data-testid="stDateInputCalendar"] svg {{fill: {t['fg']} !important;}}
+[data-testid$="Dropdown"], [data-testid$="Dropdown"] [role="listbox"] {{background-color: {t['campo']} !important; border: 1px solid rgba(128,128,128,.35); border-radius: 8px;}}
+[data-testid$="Dropdown"] *, [role="listbox"] * {{color: {t['fg']} !important; -webkit-text-fill-color: {t['fg']};}}
+[role="option"]:hover, [role="option"][data-focused="true"], [role="option"][aria-selected="true"] {{background-color: {t['realce']} !important;}}
+[data-testid="stCheckbox"] label:has(input[role="switch"]:not(:checked)) > div:first-of-type {{background-color: {t['trilho']} !important;}}
 [data-baseweb="popover"], [data-baseweb="popover"] > div, [data-baseweb="popover"] ul, [data-baseweb="popover"] li,
-[data-baseweb="menu"], [data-baseweb="popover"] div[role="listbox"] {background-color: #FFFFFF !important; color: #1B1F24 !important;}
-[data-baseweb="popover"] li:hover, [data-baseweb="popover"] li[aria-selected="true"] {background-color: #E6F4F6 !important;}
-[data-baseweb="popover"] *:not(svg):not(path) {color: #1B1F24 !important; -webkit-text-fill-color: #1B1F24;}
-[data-baseweb="calendar"] *, [data-baseweb="datepicker"] * {background-color: #FFFFFF !important; color: #1B1F24 !important;}
-[data-testid="stDataFrame"] {filter: invert(1) hue-rotate(180deg);}
-[data-testid="stAlert"] * {color: #1B1F24 !important;}
+[data-baseweb="menu"], [data-baseweb="popover"] div[role="listbox"] {{background-color: {t['campo']} !important; color: {t['fg']} !important;}}
+[data-baseweb="popover"] li:hover, [data-baseweb="popover"] li[aria-selected="true"] {{background-color: {t['realce']} !important;}}
+[data-baseweb="popover"] *:not(svg):not(path) {{color: {t['fg']} !important; -webkit-text-fill-color: {t['fg']};}}
+[data-baseweb="calendar"] *, [data-baseweb="datepicker"] * {{background-color: {t['campo']} !important; color: {t['fg']} !important;}}
+[data-testid="stExpander"] summary {{background-color: {t['campo']};}}
+[data-testid="stDateInput"] [data-placeholder], [data-testid="stDateInput"] [data-type="literal"] {{color: {t['apagado']} !important;}}
+[data-testid="stAlert"] * {{color: #1B1F24 !important;}}
 """
+    escuro_extra = """
+[data-testid="stDataFrame"] {filter: invert(1) hue-rotate(180deg);}
+""" if st.session_state.get("escuro", False) else ""
     css = f"""<style>
 .stApp, [data-testid="stHeader"] {{background-color: {t['bg']};}}
 [data-testid="stSidebar"], [data-testid="stSidebar"] > div:first-child {{background-color: {t['side']};}}
@@ -360,7 +402,7 @@ def css_tema() -> str:
 [data-testid="stMultiSelect"] [role="group"] [data-tag] button svg, [data-testid="stMultiSelect"] [role="group"] [data-tag] button svg path {{
   width: 9px !important; height: 9px !important; color: #FFFFFF !important; fill: none !important; stroke: #FFFFFF !important;}}
 [data-testid="stMultiSelect"] [role="group"] [data-tag] span {{color: #FFFFFF !important; -webkit-text-fill-color: #FFFFFF !important;}}
-{claro_extra}
+{campos}{escuro_extra}
 </style>"""
     # linhas em branco encerram o bloco HTML do markdown e quebrariam o CSS
     return "\n".join(l for l in css.splitlines() if l.strip())
@@ -1026,6 +1068,8 @@ def pagina_supervisor(u, ds_total) -> None:
 
 # --------------------------------------------------------------------- main
 def main() -> None:
+    # Primeiro elemento da página: some com a tela de login assim que a próxima execução começa.
+    tela = st.empty()
     provider = (cfg("AUTH_PROVIDER", "local") or "local").lower()
     if provider not in {"local", "supabase"}:
         st.error("AUTH_PROVIDER deve ser local ou supabase.")
@@ -1034,14 +1078,14 @@ def main() -> None:
         session = st.session_state.get("auth_session")
         if session is None:
             st.session_state.pop("usuario", None)
-            tela_login(supabase=True)
+            tela_login(tela, supabase=True)
             return
         try:
             session = _auth().validate(session)
         except SessionExpired as exc:
             st.session_state.pop("auth_session", None)
             st.session_state.pop("usuario", None)
-            tela_login(supabase=True)
+            tela_login(tela, supabase=True)
             st.error(str(exc))
             return
         except AuthError as exc:
@@ -1051,11 +1095,11 @@ def main() -> None:
         st.session_state["usuario"] = session.usuario
     u = st.session_state.get("usuario")
     if u is None:
-        tela_login()
+        tela_login(tela)
         return
     st.sidebar.write(f"👤 {u.nome}")
     px.defaults.color_discrete_sequence = PALETA
-    st.sidebar.toggle("🌙 Modo escuro", value=True, key="escuro")
+    st.sidebar.toggle("🌙 Modo escuro", value=False, key="escuro")
     st.markdown(CSS + css_tema(), unsafe_allow_html=True)
     st.sidebar.caption("Supervisor" if u.eh_supervisor else "Especialista")
     if st.sidebar.button("Sair"):
@@ -1067,14 +1111,23 @@ def main() -> None:
             except AuthError:
                 st.session_state["aviso_logout"] = "Você saiu deste painel, mas não foi possível encerrar a sessão remota."
         st.rerun()
+    status = []
+
+    def progresso(etapa: str) -> None:
+        if not status:  # só aparece quando a fonte é consultada de fato
+            status.append(tela.status("Carregando dados...", expanded=True))
+        status[0].write(etapa)
+
     try:
-        ds, atualizado = carregar_dados()
+        ds, atualizado = carregar_dados(progresso)
     except Exception as exc:
+        tela.empty()
         st.error(f"Não foi possível carregar os dados: {exc}")
         return
+    tela.empty()
     if st.sidebar.button("Atualizar dados"):
         _fonte.clear()
-        carregar_dados.clear()
+        _cache_dados.clear()
         st.rerun()
     st.sidebar.caption(f"Atualizado às {atualizado:%H:%M:%S}")
     (pagina_supervisor if u.eh_supervisor else pagina_especialista)(u, ds)

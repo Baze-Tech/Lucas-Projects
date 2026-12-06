@@ -195,14 +195,15 @@ class RedcapFilesSource(DataSource):
         self.course_fields = course_fields
         self._post = post
 
-    def _request(self, content: str, **params):
+    def _request(self, content: str, files: dict | None = None, **params):
         import requests
 
+        extra = {"files": files} if files else {}
         try:
             response = (self._post or requests.post)(
                 self.url, data={"token": self.token, "content": content,
                                 "returnFormat": "json", **params},
-                timeout=60, allow_redirects=False)
+                timeout=60, allow_redirects=False, **extra)
         except requests.RequestException:
             raise RuntimeError("Não foi possível conectar ao REDCap. Verifique a rede e a URL da API.") from None
         if response.status_code != 200:

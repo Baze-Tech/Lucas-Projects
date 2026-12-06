@@ -91,6 +91,41 @@ consulta a fonte. Ao alterar a configuração, reinicie o Streamlit.
 
 **Mapa (supervisor)**: a aba **Mapa** mostra o Brasil por estado (atendimentos, nº de especialistas ou média), os médicos alocados, barras por região e mapa de calor região × especialidade. O estado é lido de UF/Local de atuação.
 
+## Atualizar logbooks do UNA-SUS
+
+O script `scripts/atualizar_logbooks.py` lê o logbook de cada especialista em
+pmme.unasus.gov.br e acrescenta as atividades novas na planilha de acompanhamento.
+Ele roda no seu computador e usa o Microsoft Edge já instalado:
+
+```bash
+pip install -r requirements-atualizador.txt
+python scripts/atualizar_logbooks.py            # ensaio: gera a planilha nova, não envia nada
+python scripts/atualizar_logbooks.py --enviar   # igual, e no fim pergunta se envia ao REDCap
+```
+
+O que cada passo faz:
+
+1. **Base**: sem `--base CAMINHO`, baixa do REDCap a planilha de atendimentos do maior ID
+   (mesma configuração do painel em `.streamlit/secrets.toml`) para `data/atualizacoes/`.
+   Se a base estiver em `.ods`, o script para: salve como `.xlsx` e rode com `--base`.
+2. **Login**: abre o Edge na página do UNA-SUS. Você faz o login; o script nunca vê a senha.
+   Ao terminar, ele pergunta se você quer fazer outro login (outra coordenação).
+3. **Junção**: cada médico do UNA-SUS é ligado à aba pelo e-mail (ou pelo nome). Uma aba só
+   recebe linhas novas, no fim da tabela de atividades, quando todas as linhas que ela já tem
+   aparecem no logbook. Abas de desistência e abas sem correspondência ficam intactas. As
+   colunas de dificuldade das linhas novas ficam em branco.
+4. **Conferência**: a planilha nova é lida com o mesmo parser do painel. Especialistas e
+   mentorias precisam ficar iguais, nenhuma atividade antiga pode sumir e, em cada aba
+   atualizada, o total de atendimentos, os CIDs e a divisão entre consultas e procedimentos
+   precisam bater com o UNA-SUS. Qualquer diferença interrompe o script sem gravar o arquivo.
+5. **Saída**: grava `data/atualizacoes/acompanhamento_AAAA-MM-DD_HHMM.xlsx` e mostra uma
+   linha por aba com os totais do UNA-SUS (U) e da planilha (P).
+6. **Envio** (só com `--enviar`): mostra o próximo ID do REDCap e pergunta antes de criar o
+   registro novo com a planilha. Registros existentes nunca são sobrescritos.
+
+Se o Edge não abrir, instale o navegador do Playwright com `python -m playwright install chromium`
+e troque `channel="msedge"` no script.
+
 ## Login pelo Supabase
 
 Documentos e atividades permanecem no REDCap. O Supabase armazena as contas no

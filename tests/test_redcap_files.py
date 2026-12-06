@@ -209,3 +209,36 @@ def test_campos_separados_todas_abas_e_isolamento(uploads, missing):
         assert set(visible.curso_alunos.curso) == {course}
         assert set(visible.curso_atividades.especialista_id) == {eid}
         assert set(visible.curso_evolucao.especialista_id) == {eid}
+
+
+def test_registro_novo_so_com_atendimento_usa_cursos_do_anterior(uploads):
+    # O atualizador de logbooks cria um registro só com a planilha de atendimentos.
+    fields = {"curso_especialistas_onco": "Oncologia",
+              "curso_especialistas_anestesio": "Anestesiologia"}
+    calls = []
+
+    def post(url, data, **kwargs):
+        calls.append(data.copy())
+        if data["content"] == "metadata":
+            return Reply([
+                {"field_name": "record_id", "field_type": "text", "form_name": "upload_docs"},
+                *[{"field_name": f, "field_type": "file", "form_name": "upload_docs"}
+                  for f in ["atendimento_especialistas", *fields]],
+            ])
+        if data["content"] == "record":
+            return Reply([
+                {"record_id": "10", "atendimento_especialistas": "a.xlsx",
+                 "curso_especialistas_onco": "monitoramento.xlsx",
+                 "curso_especialistas_anestesio": "monitoramento.xlsx"},
+                {"record_id": "11", "atendimento_especialistas": "a.xlsx",
+                 "curso_especialistas_onco": "", "curso_especialistas_anestesio": ""},
+            ])
+        return Reply(content=uploads[0] if data["field"] == "atendimento_especialistas" else uploads[1])
+
+    src = RedcapFilesSource("https://redcap.example.org/api/", "test-only",
+                            course_fields=fields, post=post)
+    ds = src.load()
+    assert len(ds.atividades) == 2
+    assert [(c["field"], c["record"]) for c in calls if c["content"] == "file"] == [
+        ("atendimento_especialistas", "11"),
+        ("curso_especialistas_onco", "10"), ("curso_especialistas_anestesio", "10")]

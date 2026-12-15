@@ -1,0 +1,28 @@
+# Mantém o projeto do Supabase (login do painel) acordado e registra cada teste.
+# O plano grátis do Supabase dorme sem uso e demora minutos para religar o login.
+# Precisa dos secrets do repositório SUPABASE_URL e SUPABASE_PUBLISHABLE_KEY (a chave publicável, nunca a secreta).
+# O histórico fica na aba Actions do GitHub. O GitHub desliga agendamentos de repositório público
+# depois de 60 dias sem commits: se isso acontecer, reative o workflow na aba Actions.
+name: Supabase acordado
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  cutucar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Testa o login e o banco
+        env:
+          URL: ${{ secrets.SUPABASE_URL }}
+          CHAVE: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+        run: |
+          login=$(curl -s -o /dev/null -w '%{http_code}' --max-time 60 -H "apikey: $CHAVE" "$URL/auth/v1/health")
+          banco=$(curl -s -o /dev/null -w '%{http_code}' --max-time 60 -H "apikey: $CHAVE" "$URL/rest/v1/atem_perfis?select=id&limit=1")
+          echo "$(date -u +%FT%TZ) login=$login banco=$banco"
+          test "$login" = 200

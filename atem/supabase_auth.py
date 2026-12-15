@@ -28,8 +28,14 @@ class AuthSession:
     usuario: Usuario
 
 
+# Respostas de quando o Supabase está religando depois de dias parado (o login volta sozinho em minutos).
+STATUS_TRANSITORIOS = {502, 503, 504, 520, 521, 522, 523, 524, 525, 526, 527}
+ESPERAS = (3, 5, 10, 15, 20, 30)
+
+
 class SupabaseAuth:
-    def __init__(self, url: str, key: str, request: Callable[..., Any] | None = None):
+    def __init__(self, url: str, key: str, request: Callable[..., Any] | None = None,
+                 espera_max: float = 240, dormir: Callable[[float], None] = time.sleep):
         parsed = urlparse(url)
         if (parsed.scheme != "https" or not parsed.netloc or parsed.username or parsed.password
                 or parsed.path not in ("", "/") or parsed.query or parsed.fragment or not key):
@@ -38,17 +44,31 @@ class SupabaseAuth:
             raise AuthError("Use a chave publicável do Supabase, não uma chave secreta.")
         self.url, self.key = url.rstrip("/"), key
         self._request = request or requests.request
+        self._espera_max, self._dormir = espera_max, dormir
 
     def _call(self, method: str, path: str, *, token: str | None = None,
               payload: dict | None = None, params: dict | None = None):
         headers = {"apikey": self.key}
         if token:
             headers["Authorization"] = f"Bearer {token}"
-        try:
-            response = self._request(method, self.url + path, headers=headers,
-                                     json=payload, params=params, timeout=30, allow_redirects=False)
-        except requests.RequestException:
-            raise AuthError("Não foi possível conectar ao serviço de login. Tente novamente.") from None
+        esperado = 0.0
+        for tentativa in range(len(ESPERAS) + 100):
+            try:
+                response = self._request(method, self.url + path, headers=headers,
+                                         json=payload, params=params, timeout=30, allow_redirects=False)
+            except requests.RequestException:
+                response = None
+            if response is not None and response.status_code not in STATUS_TRANSITORIOS:
+                break
+            espera = ESPERAS[min(tentativa, len(ESPERAS) - 1)]
+            if esperado + espera > self._espera_max:
+                if response is None:
+                    raise AuthError("Não foi possível conectar ao serviço de login. Tente novamente "
+                                    "em alguns minutos.") from None
+                raise AuthError("O serviço de login está iniciando e ainda não respondeu. "
+                                "Tente novamente em alguns minutos.")
+            self._dormir(espera)
+            esperado += espera
         if response.status_code == 429:
             raise AuthError("Muitas tentativas. Aguarde alguns minutos antes de tentar novamente.")
         if response.status_code in (401, 403) and token:

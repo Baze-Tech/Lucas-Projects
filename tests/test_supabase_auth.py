@@ -43,7 +43,8 @@ def api():
 
 
 def client(api):
-    return SupabaseAuth("https://example.supabase.co", "sb_publishable_test", request=api)
+    return SupabaseAuth("https://example.supabase.co", "sb_publishable_test", request=api,
+                        dormir=lambda segundos: None)
 
 
 def test_login_identidade_verificada_e_perfil_nao_vem_de_metadata(api):
@@ -148,6 +149,48 @@ def test_schema_ausente_e_rede_indisponivel(api):
     with pytest.raises(AuthError, match="conectar") as exc:
         client(offline).sign_in("ana@example.org", "test-password")
     assert "private-token" not in str(exc.value)
+
+
+def test_login_espera_o_supabase_acordar(api):
+    respostas = iter([Reply(status=526), None, Reply(status=503)])
+    esperas = []
+
+    def acordando(method, url, **kwargs):
+        r = next(respostas, "ok")
+        if r is None:
+            raise requests.ConnectionError("religando")
+        return api(method, url, **kwargs) if r == "ok" else r
+
+    auth = SupabaseAuth("https://example.supabase.co", "sb_publishable_test", request=acordando,
+                        dormir=esperas.append)
+    assert auth.sign_in("ana@example.org", "test-password").usuario.nome == "Ana"
+    assert esperas == [3, 5, 10]
+
+
+@pytest.mark.parametrize("falha", [526, None])
+def test_login_desiste_depois_do_limite(falha):
+    esperas = []
+
+    def fora(*a, **k):
+        if falha is None:
+            raise requests.ConnectionError("private-token")
+        return Reply(status=falha)
+
+    auth = SupabaseAuth("https://example.supabase.co", "sb_publishable_test", request=fora,
+                        espera_max=60, dormir=esperas.append)
+    with pytest.raises(AuthError, match="iniciando" if falha else "conectar") as exc:
+        auth.sign_in("ana@example.org", "test-password")
+    assert sum(esperas) <= 60 and esperas == [3, 5, 10, 15, 20]
+    assert "private-token" not in str(exc.value)
+
+
+def test_erro_do_usuario_nao_espera(api):
+    esperas = []
+    auth = SupabaseAuth("https://example.supabase.co", "sb_publishable_test",
+                        request=lambda *a, **k: Reply(status=400), dormir=esperas.append)
+    with pytest.raises(AuthError, match="validar"):
+        auth.sign_in("ana@example.org", "test-password")
+    assert esperas == []
 
 
 def test_configuracao_exige_https_e_chave_publicavel():

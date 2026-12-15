@@ -139,6 +139,9 @@ def tela_login(tela, supabase: bool = False) -> None:
                     unsafe_allow_html=True)
 
 
+AVISO_LOGIN = "Conectando ao serviço de login. Se o painel ficou dias sem uso, isso pode levar alguns minutos."
+
+
 def tela_login_supabase() -> None:
     try:
         auth = _auth()
@@ -150,7 +153,8 @@ def tela_login_supabase() -> None:
         password = st.text_input("Senha", type="password", placeholder="••••••••")
         if st.form_submit_button("Entrar", type="primary", use_container_width=True):
             try:
-                session = auth.sign_in(email, password)
+                with st.spinner(AVISO_LOGIN):
+                    session = auth.sign_in(email, password)
             except AuthError as exc:
                 st.error(str(exc))
             else:
@@ -1081,7 +1085,8 @@ def main() -> None:
             tela_login(tela, supabase=True)
             return
         try:
-            session = _auth().validate(session)
+            with st.spinner(AVISO_LOGIN):
+                session = _auth().validate(session)
         except SessionExpired as exc:
             st.session_state.pop("auth_session", None)
             st.session_state.pop("usuario", None)
